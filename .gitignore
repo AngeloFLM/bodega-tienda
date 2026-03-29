@@ -1,0 +1,44 @@
+# General
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+*.swp
+*.swo
+
+# IDE / Editor
+.vscode/
+.idea/
+.fleet/
+.zed/
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Root-level dependencies/build
+node_modules/
+dist/
+
+# Laravel API
+bodega-api/vendor/
+bodega-api/node_modules/
+bodega-api/public/build/
+bodega-api/public/hot
+bodega-api/public/storage
+bodega-api/storage/*.key
+bodega-api/storage/pail/
+bodega-api/.phpunit.result.cache
+bodega-api/.phpunit.cache/
+bodega-api/auth.json
+
+# Frontend React
+bodega-frontend/node_modules/
+bodega-frontend/dist/
+bodega-frontend/dist-ssr/
+bodega-frontend/*.local
+
+# Optional backups
+*.bak
+*.backup
