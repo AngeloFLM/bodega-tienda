@@ -3,6 +3,8 @@ namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use App\Models\HistorialPrecio;
+use App\Models\MovimientoInventario;
 use App\Models\Producto;
 
 class ProductoController extends Controller
@@ -16,46 +18,86 @@ class ProductoController extends Controller
 
     public function show($id)
     {
-        $p = Producto::with(['lotes', 'proveedor', 'categoria'])->find($id);
+        $p = Producto::with([
+            'lotes',
+            'proveedor',
+            'categoria',
+            'historialPrecios' => function ($query) {
+                $query->orderByDesc('fecha_cambio')->limit(10);
+            }
+        ])->find($id);
         if (!$p) return response()->json(['message'=>'Producto no encontrado'], 404);
         return response()->json($p);
     }
 
     public function store(Request $request)
     {
-        // Debug: Log datos recibidos
-        \Illuminate\Support\Facades\Log::info('Datos recibidos para crear producto:', $request->all());
-        
         $v = $request->validate([
             'nombre' => 'required|string|max:150',
-            'categoria_id' => 'required|integer',
-            'precio' => 'required|numeric',
-            'proveedor_id' => 'nullable|integer',
+            'codigo_interno' => 'nullable|string|max:50',
+            'codigo_barras' => 'nullable|string|max:100',
+            'categoria_id' => 'required|integer|exists:categorias,id',
+            'precio' => 'required|numeric|min:0',
+            'unidad_medida' => 'nullable|string|max:20',
+            'stock_minimo' => 'nullable|integer|min:0',
+            'activo' => 'nullable|boolean',
+            'proveedor_id' => 'nullable|integer|exists:proveedores,id',
             'lotes' => 'array',
             'lotes.*.stock' => 'required_with:lotes|integer|min:1',
-            'lotes.*.fecha_vencimiento' => 'required_with:lotes|date'
+            'lotes.*.codigo_lote' => 'nullable|string|max:80',
+            'lotes.*.fecha_ingreso' => 'nullable|date',
+            'lotes.*.stock_inicial' => 'nullable|integer|min:0',
+            'lotes.*.costo_unitario' => 'nullable|numeric|min:0',
+            'lotes.*.fecha_vencimiento' => 'required_with:lotes|date',
+            'lotes.*.estado' => 'nullable|string|in:vigente,agotado,vencido'
         ]);
 
-        // Crear el producto
         $producto = Producto::create([
             'nombre' => $v['nombre'],
+            'codigo_interno' => $v['codigo_interno'] ?? null,
+            'codigo_barras' => $v['codigo_barras'] ?? null,
             'categoria_id' => $v['categoria_id'],
             'precio' => $v['precio'],
-            'proveedor_id' => $v['proveedor_id']
+            'unidad_medida' => $v['unidad_medida'] ?? 'unidad',
+            'stock_minimo' => $v['stock_minimo'] ?? 10,
+            'activo' => $v['activo'] ?? true,
+            'proveedor_id' => $v['proveedor_id'] ?? null,
         ]);
 
-        // Crear los lotes si existen
+        HistorialPrecio::create([
+            'producto_id' => $producto->id,
+            'precio_anterior' => null,
+            'precio_nuevo' => $producto->precio,
+            'motivo' => 'alta_producto',
+            'observaciones' => 'Precio inicial registrado al crear el producto',
+        ]);
+
         if (isset($v['lotes']) && count($v['lotes']) > 0) {
             foreach ($v['lotes'] as $loteData) {
-                \App\Models\Lote::create([
+                $lote = \App\Models\Lote::create([
                     'producto_id' => $producto->id,
+                    'codigo_lote' => $loteData['codigo_lote'] ?? null,
                     'stock' => $loteData['stock'],
-                    'fecha_vencimiento' => $loteData['fecha_vencimiento']
+                    'fecha_ingreso' => $loteData['fecha_ingreso'] ?? null,
+                    'stock_inicial' => $loteData['stock_inicial'] ?? $loteData['stock'],
+                    'costo_unitario' => $loteData['costo_unitario'] ?? null,
+                    'fecha_vencimiento' => $loteData['fecha_vencimiento'],
+                    'estado' => $loteData['estado'] ?? 'vigente',
+                ]);
+
+                MovimientoInventario::create([
+                    'producto_id' => $producto->id,
+                    'lote_id' => $lote->id,
+                    'tipo_movimiento' => 'entrada',
+                    'cantidad' => $loteData['stock'],
+                    'costo_unitario' => $loteData['costo_unitario'] ?? null,
+                    'referencia_tipo' => 'producto_alta',
+                    'referencia_id' => $producto->id,
+                    'observacion' => 'Entrada inicial registrada al crear el producto',
                 ]);
             }
         }
 
-        // Recargar el producto con sus lotes para devolver datos completos
         $producto = Producto::with(['lotes', 'proveedor', 'categoria'])->find($producto->id);
         
         return response()->json($producto, 201);
@@ -68,59 +110,115 @@ class ProductoController extends Controller
 
         $v = $request->validate([
             'nombre' => 'sometimes|required|string|max:150',
-            'categoria_id' => 'sometimes|required|integer',
-            'precio' => 'sometimes|required|numeric',
-            'proveedor_id' => 'nullable|integer',
+            'codigo_interno' => 'sometimes|nullable|string|max:50',
+            'codigo_barras' => 'sometimes|nullable|string|max:100',
+            'categoria_id' => 'sometimes|required|integer|exists:categorias,id',
+            'precio' => 'sometimes|required|numeric|min:0',
+            'motivo' => 'sometimes|nullable|string|max:150',
+            'observaciones' => 'sometimes|nullable|string',
+            'unidad_medida' => 'sometimes|nullable|string|max:20',
+            'stock_minimo' => 'sometimes|nullable|integer|min:0',
+            'activo' => 'sometimes|boolean',
+            'proveedor_id' => 'nullable|integer|exists:proveedores,id',
             'lotes' => 'array',
             'lotes.*.stock' => 'required_with:lotes|integer|min:1',
             'lotes.*.fecha_vencimiento' => 'required_with:lotes|date',
-            'lotes.*.id' => 'sometimes|integer|exists:lotes,id'
+            'lotes.*.id' => 'sometimes|integer|exists:lotes,id',
+            'lotes.*.codigo_lote' => 'nullable|string|max:80',
+            'lotes.*.fecha_ingreso' => 'nullable|date',
+            'lotes.*.stock_inicial' => 'nullable|integer|min:0',
+            'lotes.*.costo_unitario' => 'nullable|numeric|min:0',
+            'lotes.*.estado' => 'nullable|string|in:vigente,agotado,vencido'
         ]);
 
-        // Actualizar datos básicos del producto
+        $precioAnterior = $producto->precio;
+
         $producto->update([
             'nombre' => $v['nombre'] ?? $producto->nombre,
+            'codigo_interno' => array_key_exists('codigo_interno', $v) ? $v['codigo_interno'] : $producto->codigo_interno,
+            'codigo_barras' => array_key_exists('codigo_barras', $v) ? $v['codigo_barras'] : $producto->codigo_barras,
             'categoria_id' => $v['categoria_id'] ?? $producto->categoria_id,
             'precio' => $v['precio'] ?? $producto->precio,
-            'proveedor_id' => $v['proveedor_id'] ?? $producto->proveedor_id
+            'unidad_medida' => array_key_exists('unidad_medida', $v) ? ($v['unidad_medida'] ?? 'unidad') : $producto->unidad_medida,
+            'stock_minimo' => array_key_exists('stock_minimo', $v) ? ($v['stock_minimo'] ?? 10) : $producto->stock_minimo,
+            'activo' => $v['activo'] ?? $producto->activo,
+            'proveedor_id' => array_key_exists('proveedor_id', $v) ? $v['proveedor_id'] : $producto->proveedor_id,
         ]);
 
-        // Actualizar lotes si se enviaron
+        if (array_key_exists('precio', $v) && (float) $precioAnterior !== (float) $producto->precio) {
+            HistorialPrecio::create([
+                'producto_id' => $producto->id,
+                'precio_anterior' => $precioAnterior,
+                'precio_nuevo' => $producto->precio,
+                'motivo' => $v['motivo'] ?? 'actualizacion_manual',
+                'observaciones' => $v['observaciones'] ?? 'Cambio de precio registrado desde actualizacion de producto',
+            ]);
+        }
+
         if (isset($v['lotes'])) {
-            // Obtener IDs de lotes que se mantienen/actualizan
             $lotesActualizados = [];
             
             foreach ($v['lotes'] as $loteData) {
                 if (isset($loteData['id'])) {
-                    // Actualizar lote existente
                     $lote = \App\Models\Lote::where('id', $loteData['id'])
                                            ->where('producto_id', $producto->id)
                                            ->first();
                     if ($lote) {
+                        $stockAnterior = $lote->stock;
+
                         $lote->update([
                             'stock' => $loteData['stock'],
-                            'fecha_vencimiento' => $loteData['fecha_vencimiento']
+                            'codigo_lote' => $loteData['codigo_lote'] ?? $lote->codigo_lote,
+                            'fecha_ingreso' => $loteData['fecha_ingreso'] ?? $lote->fecha_ingreso,
+                            'stock_inicial' => $loteData['stock_inicial'] ?? $lote->stock_inicial,
+                            'costo_unitario' => $loteData['costo_unitario'] ?? $lote->costo_unitario,
+                            'fecha_vencimiento' => $loteData['fecha_vencimiento'],
+                            'estado' => $loteData['estado'] ?? $lote->estado,
                         ]);
+
+                        if ($stockAnterior !== (int) $loteData['stock']) {
+                            MovimientoInventario::create([
+                                'producto_id' => $producto->id,
+                                'lote_id' => $lote->id,
+                                'tipo_movimiento' => 'ajuste',
+                                'cantidad' => abs($stockAnterior - (int) $loteData['stock']),
+                                'costo_unitario' => $loteData['costo_unitario'] ?? $lote->costo_unitario,
+                                'referencia_tipo' => 'producto_actualizacion',
+                                'referencia_id' => $producto->id,
+                                'observacion' => "Ajuste de stock manual de {$stockAnterior} a {$loteData['stock']}",
+                            ]);
+                        }
+
                         $lotesActualizados[] = $lote->id;
                     }
                 } else {
-                    // Crear nuevo lote
                     $nuevoLote = \App\Models\Lote::create([
                         'producto_id' => $producto->id,
+                        'codigo_lote' => $loteData['codigo_lote'] ?? null,
                         'stock' => $loteData['stock'],
-                        'fecha_vencimiento' => $loteData['fecha_vencimiento']
+                        'fecha_ingreso' => $loteData['fecha_ingreso'] ?? null,
+                        'stock_inicial' => $loteData['stock_inicial'] ?? $loteData['stock'],
+                        'costo_unitario' => $loteData['costo_unitario'] ?? null,
+                        'fecha_vencimiento' => $loteData['fecha_vencimiento'],
+                        'estado' => $loteData['estado'] ?? 'vigente',
                     ]);
+
+                    MovimientoInventario::create([
+                        'producto_id' => $producto->id,
+                        'lote_id' => $nuevoLote->id,
+                        'tipo_movimiento' => 'entrada',
+                        'cantidad' => $loteData['stock'],
+                        'costo_unitario' => $loteData['costo_unitario'] ?? null,
+                        'referencia_tipo' => 'producto_actualizacion',
+                        'referencia_id' => $producto->id,
+                        'observacion' => 'Nuevo lote agregado desde actualizacion del producto',
+                    ]);
+
                     $lotesActualizados[] = $nuevoLote->id;
                 }
             }
-
-            // Eliminar lotes que ya no están en la lista (opcional - comentado por seguridad)
-            // \App\Models\Lote::where('producto_id', $producto->id)
-            //                 ->whereNotIn('id', $lotesActualizados)
-            //                 ->delete();
         }
 
-        // Recargar el producto con sus lotes actualizados
         $producto = Producto::with(['lotes', 'proveedor', 'categoria'])->find($producto->id);
         
         return response()->json($producto);
@@ -144,7 +242,13 @@ class ProductoController extends Controller
 
         $query = Producto::with(['lotes', 'proveedor', 'categoria']);
 
-        if ($q) $query->where('nombre', 'like', "%$q%");
+        if ($q) {
+            $query->where(function ($subQuery) use ($q) {
+                $subQuery->where('nombre', 'like', "%$q%")
+                    ->orWhere('codigo_interno', 'like', "%$q%")
+                    ->orWhere('codigo_barras', 'like', "%$q%");
+            });
+        }
         if ($cat) $query->where('categoria_id', $cat);
         if ($proveedor) $query->where('proveedor_id', $proveedor);
 
@@ -154,6 +258,26 @@ class ProductoController extends Controller
         }
 
         return response()->json($query->paginate($perPage));
+    }
+
+    public function historialPrecios($id)
+    {
+        $producto = Producto::select('id', 'nombre', 'precio', 'codigo_interno', 'codigo_barras')
+            ->find($id);
+
+        if (!$producto) {
+            return response()->json(['message' => 'Producto no encontrado'], 404);
+        }
+
+        $historial = HistorialPrecio::where('producto_id', $producto->id)
+            ->orderByDesc('fecha_cambio')
+            ->limit(20)
+            ->get();
+
+        return response()->json([
+            'producto' => $producto,
+            'historial' => $historial,
+        ]);
     }
 
     // Alertas de proximidad a vencimiento (por defecto 15 días) - incluye productos vencidos

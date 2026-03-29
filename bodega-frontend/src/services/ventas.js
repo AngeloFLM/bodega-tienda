@@ -59,9 +59,7 @@ export const ventasService = {
     try {
       const response = await api.get('/ventas', { 
         params: { 
-          limit, 
-          sort: 'fecha',
-          order: 'desc'
+          per_page: limit,
         } 
       });
       return response.data;

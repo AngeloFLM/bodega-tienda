@@ -10,6 +10,7 @@ use App\Http\Controllers\API\CategoriaController;
 Route::get('productos/search', [ProductoController::class, 'search']);
 Route::get('productos/expiring', [ProductoController::class, 'expiring']);
 Route::get('productos/low-stock', [ProductoController::class, 'lowStock']);
+Route::get('productos/{id}/historial-precios', [ProductoController::class, 'historialPrecios']);
 Route::apiResource('productos', ProductoController::class);
 Route::apiResource('lotes', LoteController::class)->only(['index','store','show','update','destroy']);
 Route::get('ventas/estadisticas', [VentaController::class, 'estadisticas']);

@@ -9,8 +9,9 @@ import {
   Clock, 
   Package,
   Eye,
-  Download,
-  RefreshCw
+  History,
+  RefreshCw,
+  Tag
 } from 'lucide-react';
 import Button from '../components/Button.jsx';
 import Modal from '../components/Modal.jsx';
@@ -58,6 +59,11 @@ const Productos = () => {
   // Estados para modales
   const [modalProducto, setModalProducto] = useState({ isOpen: false, producto: null });
   const [modalConfirm, setModalConfirm] = useState({ isOpen: false, producto: null });
+  const [modalPrecio, setModalPrecio] = useState({ isOpen: false, producto: null });
+  const [historialPrecio, setHistorialPrecio] = useState([]);
+  const [precioRapido, setPrecioRapido] = useState('');
+  const [motivoPrecio, setMotivoPrecio] = useState('');
+  const [loadingPrecio, setLoadingPrecio] = useState(false);
 
   // Cargar datos iniciales
   useEffect(() => {
@@ -141,6 +147,27 @@ const Productos = () => {
     setModalConfirm({ isOpen: true, producto });
   };
 
+  const abrirModalPrecio = async (producto) => {
+    setModalPrecio({ isOpen: true, producto });
+    setPrecioRapido(producto?.precio ?? '');
+    setMotivoPrecio('');
+    setHistorialPrecio([]);
+
+    try {
+      const response = await productosService.getHistorialPrecios(producto.id);
+      setHistorialPrecio(response?.historial || []);
+    } catch (err) {
+      console.error('Error cargando historial de precios:', err);
+    }
+  };
+
+  const cerrarModalPrecio = () => {
+    setModalPrecio({ isOpen: false, producto: null });
+    setHistorialPrecio([]);
+    setPrecioRapido('');
+    setMotivoPrecio('');
+  };
+
   const eliminarProducto = async () => {
     try {
       await productosService.eliminarProducto(modalConfirm.producto.id);
@@ -150,6 +177,130 @@ const Productos = () => {
       console.error('Error eliminando producto:', err);
       alert('Error al eliminar el producto');
     }
+  };
+
+  const guardarPrecioRapido = async () => {
+    if (!modalPrecio.producto) {
+      return;
+    }
+
+    try {
+      setLoadingPrecio(true);
+      await productosService.actualizarPrecioRapido(modalPrecio.producto.id, {
+        precio: parseFloat(precioRapido),
+        motivo: motivoPrecio,
+      });
+
+      await cargarProductos();
+      const response = await productosService.getHistorialPrecios(modalPrecio.producto.id);
+      setHistorialPrecio(response?.historial || []);
+      setModalPrecio((prev) => ({
+        ...prev,
+        producto: {
+          ...prev.producto,
+          precio: parseFloat(precioRapido),
+        }
+      }));
+      setMotivoPrecio('');
+    } catch (err) {
+      console.error('Error actualizando precio:', err);
+      alert('No se pudo actualizar el precio.');
+    } finally {
+      setLoadingPrecio(false);
+    }
+  };
+
+  const renderProductoCard = (producto) => {
+    const stockTotal = calcularStockTotal(producto);
+    const estadoStock = getEstadoStock(stockTotal);
+    const loteProximo = obtenerLoteMasProximoVencer(producto);
+    const estadoVencimiento = loteProximo
+      ? getEstadoVencimiento(loteProximo.fecha_vencimiento)
+      : { texto: 'Sin lotes', color: 'text-gray-500', bg: 'bg-gray-100' };
+
+    return (
+      <article key={producto.id} className="rounded-3xl border border-gray-200 bg-white p-4 shadow-sm">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700">
+                <Package className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-base font-semibold text-gray-900">{producto.nombre}</p>
+                <p className="text-xs text-gray-500">#{producto.id} {producto.categoria?.nombre ? `• ${producto.categoria.nombre}` : ''}</p>
+              </div>
+            </div>
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => abrirModalPrecio(producto)}
+            className="rounded-full p-2 text-emerald-700 hover:bg-emerald-50"
+          >
+            <History className="h-4 w-4" />
+          </Button>
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => abrirModalPrecio(producto)}
+            className="rounded-2xl bg-emerald-50 px-4 py-3 text-left"
+          >
+            <p className="text-xs uppercase tracking-[0.18em] text-emerald-700">Precio</p>
+            <p className="mt-1 text-lg font-bold text-emerald-800">{formatearPrecio(producto.precio)}</p>
+          </button>
+          <div className="rounded-2xl bg-slate-50 px-4 py-3 text-left">
+            <p className="text-xs uppercase tracking-[0.18em] text-slate-500">Stock</p>
+            <p className="mt-1 text-lg font-bold text-slate-900">{stockTotal} und.</p>
+          </div>
+        </div>
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          <span className={`rounded-full px-3 py-1 text-xs font-medium ${estadoStock.bg} ${estadoStock.color}`}>
+            {estadoStock.texto}
+          </span>
+          <span className={`rounded-full px-3 py-1 text-xs font-medium ${estadoVencimiento.bg} ${estadoVencimiento.color}`}>
+            {estadoVencimiento.texto}
+          </span>
+        </div>
+
+        <div className="mt-4 rounded-2xl border border-gray-100 bg-gray-50 p-3">
+          <p className="text-xs font-medium uppercase tracking-[0.18em] text-gray-500">Próximo vencimiento</p>
+          <p className="mt-1 text-sm font-medium text-gray-800">
+            {loteProximo ? formatearFecha(loteProximo.fecha_vencimiento) : 'Sin lotes registrados'}
+          </p>
+        </div>
+
+        <div className="mt-4 grid grid-cols-3 gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => abrirModalProducto(producto)}
+            className="justify-center rounded-2xl border border-gray-200 py-3"
+          >
+            <Eye className="h-4 w-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => abrirModalProducto(producto)}
+            className="justify-center rounded-2xl border border-gray-200 py-3"
+          >
+            <Edit2 className="h-4 w-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => confirmarEliminar(producto)}
+            className="justify-center rounded-2xl border border-red-200 py-3 text-red-600 hover:bg-red-50"
+          >
+            <Trash2 className="h-4 w-4" />
+          </Button>
+        </div>
+      </article>
+    );
   };
 
   // Función para obtener el estado de vencimiento
@@ -209,9 +360,14 @@ const Productos = () => {
       header: 'Precio',
       key: 'precio',
       render: (producto) => (
-        <span className="font-medium text-gray-900">
+        <button
+          type="button"
+          onClick={() => abrirModalPrecio(producto)}
+          className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 font-medium text-emerald-700 transition hover:bg-emerald-100"
+        >
+          <Tag className="h-4 w-4" />
           {formatearPrecio(producto.precio)}
-        </span>
+        </button>
       )
     },
     {
@@ -266,6 +422,14 @@ const Productos = () => {
           <Button
             variant="ghost"
             size="sm"
+            onClick={() => abrirModalPrecio(producto)}
+            className="p-1 hover:bg-emerald-50 text-emerald-700"
+          >
+            <History className="w-4 h-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
             onClick={() => abrirModalProducto(producto)}
             className="p-1 hover:bg-gray-100"
           >
@@ -287,16 +451,16 @@ const Productos = () => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Productos</h1>
           <p className="text-gray-600">Gestión completa de inventario con control de vencimientos</p>
         </div>
-        <div className="flex items-center space-x-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:space-x-3 sm:gap-0">
           <Button
             variant="outline"
             onClick={cargarProductos}
-            className="flex items-center space-x-2"
+            className="flex items-center justify-center space-x-2 rounded-xl"
           >
             <RefreshCw className="w-4 h-4" />
             <span>Actualizar</span>
@@ -304,7 +468,7 @@ const Productos = () => {
           <Button
             variant="primary"
             onClick={() => abrirModalProducto()}
-            className="flex items-center space-x-2"
+            className="flex items-center justify-center space-x-2 rounded-xl"
           >
             <Plus className="w-4 h-4" />
             <span>Nuevo Producto</span>
@@ -313,7 +477,7 @@ const Productos = () => {
       </div>
 
       {/* Búsqueda y filtros */}
-      <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
+      <div className="rounded-3xl border border-gray-200 bg-white p-4 shadow-sm sm:p-6">
         <div className="flex flex-col lg:flex-row gap-4">
           {/* Búsqueda principal */}
           <div className="flex-1">
@@ -324,7 +488,7 @@ const Productos = () => {
                 placeholder="Buscar por nombre, código de barras, descripción..."
                 value={busqueda}
                 onChange={(e) => manejarBusqueda(e.target.value)}
-                className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                className="w-full rounded-xl border border-gray-300 py-3 pl-10 pr-4 text-base focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
           </div>
@@ -333,7 +497,7 @@ const Productos = () => {
           <Button
             variant={mostrarFiltros ? 'primary' : 'outline'}
             onClick={() => setMostrarFiltros(!mostrarFiltros)}
-            className="flex items-center space-x-2"
+            className="flex items-center justify-center space-x-2 rounded-xl"
           >
             <Filter className="w-4 h-4" />
             <span>Filtros</span>
@@ -482,19 +646,42 @@ const Productos = () => {
       </div>
 
       {/* Tabla de productos */}
-      <div className="bg-white rounded-lg shadow-sm border border-gray-200">
+      <div className="rounded-3xl border border-gray-200 bg-white shadow-sm overflow-hidden">
         {error && (
           <div className="p-4 bg-red-50 border-b border-red-200 text-red-700">
             {error}
           </div>
         )}
 
-        <Table
-          columns={columnas}
-          data={productos}
-          loading={loading}
-          className="rounded-lg"
-        />
+        <div className="lg:hidden p-4">
+          {loading ? (
+            <div className="space-y-3">
+              {Array.from({ length: 4 }).map((_, index) => (
+                <div key={index} className="animate-pulse rounded-3xl border border-gray-200 bg-gray-50 p-4">
+                  <div className="h-5 w-1/2 rounded bg-gray-200"></div>
+                  <div className="mt-4 h-20 rounded bg-gray-200"></div>
+                </div>
+              ))}
+            </div>
+          ) : productos.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-gray-300 bg-gray-50 px-4 py-10 text-center text-gray-500">
+              No hay productos para mostrar.
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {productos.map(renderProductoCard)}
+            </div>
+          )}
+        </div>
+
+        <div className="hidden lg:block">
+          <Table
+            columns={columnas}
+            data={productos}
+            loading={loading}
+            className="rounded-lg"
+          />
+        </div>
 
         {/* Paginación */}
         {totalPaginas > 1 && (
@@ -537,6 +724,92 @@ const Productos = () => {
           cerrarModalProducto();
         }}
       />
+
+      <Modal
+        isOpen={modalPrecio.isOpen}
+        onClose={cerrarModalPrecio}
+        title={modalPrecio.producto ? `Precio e historial: ${modalPrecio.producto.nombre}` : 'Precio e historial'}
+        size="lg"
+      >
+        <div className="space-y-6">
+          <div className="grid gap-4 lg:grid-cols-[0.9fr_1.1fr]">
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-emerald-700">Actualización rápida</p>
+              <p className="mt-3 text-sm text-gray-600">
+                Cambia el precio sin entrar al formulario completo. Ideal para productos con precio variable.
+              </p>
+
+              <div className="mt-5 space-y-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Nuevo precio</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={precioRapido}
+                    onChange={(event) => setPrecioRapido(event.target.value)}
+                    className="w-full rounded-xl border border-emerald-200 bg-white px-4 py-3 text-gray-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Motivo del cambio</label>
+                  <input
+                    type="text"
+                    value={motivoPrecio}
+                    onChange={(event) => setMotivoPrecio(event.target.value)}
+                    placeholder="Ej: nuevo costo proveedor"
+                    className="w-full rounded-xl border border-emerald-200 bg-white px-4 py-3 text-gray-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+
+                <Button
+                  onClick={guardarPrecioRapido}
+                  disabled={loadingPrecio || !precioRapido}
+                  className="w-full justify-center rounded-xl"
+                >
+                  {loadingPrecio ? 'Guardando...' : 'Guardar nuevo precio'}
+                </Button>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-gray-200 bg-white p-5">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.2em] text-gray-500">Historial</p>
+                  <h3 className="mt-2 text-lg font-semibold text-gray-900">Cambios recientes de precio</h3>
+                </div>
+                <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-600">
+                  {historialPrecio.length} registro(s)
+                </span>
+              </div>
+
+              <div className="mt-4 space-y-3 max-h-[24rem] overflow-y-auto">
+                {historialPrecio.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-gray-300 bg-gray-50 px-4 py-8 text-center text-sm text-gray-500">
+                    Aún no hay historial registrado para este producto.
+                  </div>
+                ) : historialPrecio.map((item) => (
+                  <div key={item.id} className="rounded-2xl border border-gray-200 bg-gray-50 p-4">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <div>
+                        <p className="text-sm font-semibold text-gray-900">
+                          {item.precio_anterior !== null ? `${formatearPrecio(item.precio_anterior)} -> ${formatearPrecio(item.precio_nuevo)}` : formatearPrecio(item.precio_nuevo)}
+                        </p>
+                        <p className="text-xs text-gray-500 mt-1">{item.motivo || 'Sin motivo especificado'}</p>
+                      </div>
+                      <span className="text-xs text-gray-500">{formatearFecha(item.fecha_cambio)}</span>
+                    </div>
+                    {item.observaciones && (
+                      <p className="mt-2 text-sm text-gray-600">{item.observaciones}</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </Modal>
 
       {/* Modal de confirmación de eliminación */}
       <Modal

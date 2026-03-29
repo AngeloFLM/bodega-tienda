@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 class Venta extends Model
 {
     protected $table = 'ventas';
-    protected $fillable = ['fecha', 'total'];
+    protected $fillable = ['fecha', 'subtotal', 'descuento_total', 'impuesto_total', 'total', 'estado', 'metodo_pago', 'observaciones'];
     public $timestamps = false;
 
     public function detalles()

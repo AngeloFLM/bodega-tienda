@@ -4,6 +4,7 @@ namespace App\Http\Controllers\API;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use App\Models\MovimientoInventario;
 use App\Models\Venta;
 use App\Models\DetalleVenta;
 use App\Models\Producto;
@@ -15,14 +16,25 @@ class VentaController extends Controller
     {
         $v = $request->validate([
             'items' => 'required|array|min:1',
-            'items.*.producto_id' => 'required|integer',
-            'items.*.cantidad' => 'required|integer|min:1'
+            'items.*.producto_id' => 'required|integer|exists:productos,id',
+            'items.*.cantidad' => 'required|integer|min:1',
+            'metodo_pago' => 'nullable|string|max:30',
+            'observaciones' => 'nullable|string'
         ]);
 
         try {
             DB::beginTransaction();
 
-            $venta = Venta::create(['fecha' => now()->toDateTimeString(), 'total' => 0]);
+            $venta = Venta::create([
+                'fecha' => now()->toDateTimeString(),
+                'subtotal' => 0,
+                'descuento_total' => 0,
+                'impuesto_total' => 0,
+                'total' => 0,
+                'estado' => 'confirmada',
+                'metodo_pago' => $v['metodo_pago'] ?? null,
+                'observaciones' => $v['observaciones'] ?? null,
+            ]);
             $total = 0;
 
             foreach ($v['items'] as $item) {
@@ -47,7 +59,10 @@ class VentaController extends Controller
                         'venta_id' => $venta->id,
                         'lote_id' => $lote->id,
                         'cantidad' => $tomar,
-                        'precio_unitario' => $producto->precio
+                        'precio_unitario' => $producto->precio,
+                        'subtotal_linea' => $tomar * $producto->precio,
+                        'descuento_linea' => 0,
+                        'impuesto_linea' => 0,
                     ]);
 
                     // descontar stock
@@ -57,6 +72,17 @@ class VentaController extends Controller
                     $subtotal = $tomar * $producto->precio;
                     $total += $subtotal;
                     $restante -= $tomar;
+
+                    MovimientoInventario::create([
+                        'producto_id' => $producto->id,
+                        'lote_id' => $lote->id,
+                        'tipo_movimiento' => 'venta',
+                        'cantidad' => $tomar,
+                        'costo_unitario' => $lote->costo_unitario,
+                        'referencia_tipo' => 'venta',
+                        'referencia_id' => $venta->id,
+                        'observacion' => 'Salida por venta',
+                    ]);
                 }
 
                 if ($restante > 0) {
@@ -65,6 +91,7 @@ class VentaController extends Controller
             }
 
             // actualizar total
+            $venta->subtotal = $total;
             $venta->total = $total;
             $venta->save();
 
@@ -112,6 +139,17 @@ class VentaController extends Controller
                 if ($lote) {
                     $lote->stock += $detalle->cantidad;
                     $lote->save();
+
+                    MovimientoInventario::create([
+                        'producto_id' => $lote->producto_id,
+                        'lote_id' => $lote->id,
+                        'tipo_movimiento' => 'devolucion',
+                        'cantidad' => $detalle->cantidad,
+                        'costo_unitario' => $lote->costo_unitario,
+                        'referencia_tipo' => 'venta_eliminada',
+                        'referencia_id' => $venta->id,
+                        'observacion' => 'Restauracion de stock por eliminacion de venta',
+                    ]);
                 }
             }
 

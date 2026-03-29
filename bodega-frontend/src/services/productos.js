@@ -33,8 +33,6 @@ export const productosService = {
         params.stock = filtros.stock;
       }
 
-      console.log('Parámetros enviados al backend:', params); // Para debug
-      
       // Usar search si hay búsqueda o filtros, de lo contrario usar index normal
       const endpoint = (search || Object.keys(filtros).some(key => filtros[key])) 
         ? '/productos/search' 
@@ -83,6 +81,15 @@ export const productosService = {
     }
   },
 
+  async actualizarPrecioRapido(id, payload) {
+    try {
+      const response = await api.put(`/productos/${id}`, payload);
+      return response.data;
+    } catch (error) {
+      throw new Error('Error al actualizar el precio del producto');
+    }
+  },
+
   /**
    * Elimina un producto
    */
@@ -106,6 +113,30 @@ export const productosService = {
       return response.data;
     } catch (error) {
       throw new Error('Error al buscar productos');
+    }
+  },
+
+  async buscarProductosRapido(query = '') {
+    try {
+      const response = await api.get('/productos/search', {
+        params: {
+          q: query,
+          all: true,
+        }
+      });
+
+      return response.data || [];
+    } catch (error) {
+      throw new Error('Error al obtener productos para búsqueda rápida');
+    }
+  },
+
+  async getHistorialPrecios(id) {
+    try {
+      const response = await api.get(`/productos/${id}/historial-precios`);
+      return response.data;
+    } catch (error) {
+      throw new Error('Error al obtener historial de precios');
     }
   }
 };
