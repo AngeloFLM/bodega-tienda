@@ -42,3 +42,4 @@ bodega-frontend/*.local
 # Optional backups
 *.bak
 *.backup
+bodega-frontend/.git.frontend-backup-*/
